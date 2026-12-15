@@ -1,3 +1,4 @@
+import { Op } from '../operations';
 import {
     generateGroupByClause,
     generateIncludeClause,
@@ -5,9 +6,9 @@ import {
     generateOffsetClause,
     generateOrderByClause,
     generateWhereClause,
-} from '../utils/query-utils';
+} from '../utils/utils';
 
-const generateSelectCount = (model, options, sqlite) => {
+const generateSelectCount = (model, options) => {
     const {
         where,
         attributes,
@@ -22,19 +23,20 @@ const generateSelectCount = (model, options, sqlite) => {
     const columns =
         attributes && attributes.length > 0 ? attributes.join(', ') : '*';
 
-    const whereClause = generateWhereClause(model.modelName, where);
+    const whereOptions = model.paranoid
+        ? { ...where, deletedAt: { [Op.IS]: null } }
+        : where;
+
+    const whereClause = generateWhereClause(model.modelName, whereOptions);
     const limitClause = generateLimitClause(limit);
     const offsetClause = generateOffsetClause(offset);
     const orderbyClause = generateOrderByClause(model.modelName, order);
-    const includeClause = generateIncludeClause(
-        model.modelName,
-        include,
-        sqlite,
-    );
+    const includeClause = generateIncludeClause(model.modelName, include);
     const groupByClause = generateGroupByClause(model.modelName, groupBy);
 
+    // clause order matters in SQL: WHERE -> GROUP BY -> ORDER BY -> LIMIT -> OFFSET
     const selectQuery =
-        `SELECT ${columns}, COUNT(*) OVER () AS ${as} FROM ${model.modelName}${includeClause}${whereClause}${orderbyClause}${groupByClause}${limitClause}${offsetClause};`.trim();
+        `SELECT ${columns}, COUNT(*) OVER () AS ${as} FROM ${model.modelName}${includeClause}${whereClause}${groupByClause}${orderbyClause}${limitClause}${offsetClause};`.trim();
     return selectQuery;
 };
 

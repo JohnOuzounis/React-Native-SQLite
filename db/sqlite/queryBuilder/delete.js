@@ -1,16 +1,17 @@
-import { generateWhereClause } from '../utils/query-utils';
+import { generateWhereClause } from '../utils';
 import generateUpdate from './update';
 
-const generateDelete = (model, options) => {
+const generateDelete = (model, options = {}, sqlite) => {
     const { where } = options;
 
     if (model.paranoid) {
-        const updateQuery = generateUpdate(
+        // soft delete: generateUpdate also skips rows that are already deleted
+        return generateUpdate(
             model,
             { deletedAt: new Date() },
             options,
+            sqlite,
         );
-        return updateQuery;
     }
 
     const whereClause = generateWhereClause(model.modelName, where);

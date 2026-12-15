@@ -83,12 +83,15 @@ const queryInterfaceMethods = {
     },
 
     bulkCreate: async ({ sqlite, args }) => {
-        const [modelName, records] = args;
+        const [modelName, records = []] = args;
+        if (records.length === 0) return;
+
         const insertQuery = records
             .map(entry => queryBuilder.insert({ modelName }, entry, sqlite))
             .join(' ');
 
-        await sqlite.instance.withExclusiveTransactionAsync(async () => {
+        // joins the surrounding migration/seed transaction when there is one
+        await sqlite.transaction(async () => {
             await sqlite.instance.execAsync(`${insertQuery}`);
         });
     },
@@ -100,8 +103,8 @@ const queryInterfaceMethods = {
     },
 
     bulkDestroy: async ({ sqlite, args }) => {
-        const [modelName, options = {}] = args;
-        const deleteQuery = queryBuilder.delete({ modelName }, options);
+        const [modelName, options] = args;
+        const deleteQuery = queryBuilder.delete({ modelName }, options, sqlite);
 
         await sqlite.instance.execAsync(`${deleteQuery}`);
     },

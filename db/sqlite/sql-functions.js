@@ -1,6 +1,6 @@
 // sql-functions.js
 
-const FUNCTIONS = {
+const supportedFunctions = {
     NOW: {
         sql: 'DATETIME',
         args: ["'now'"],
@@ -18,16 +18,24 @@ const FUNCTIONS = {
     STRFTIME: 'STRFTIME',
 };
 
-export const fn = (name, ...args) => {
-    const func = FUNCTIONS[name.toUpperCase()];
+export function fn(funcName, ...args) {
+    const upperName = funcName.toUpperCase();
+    const funcConfig = supportedFunctions[upperName];
 
-    if (!func) {
-        throw new Error(`Unsupported SQL function: ${name}`);
+    if (!funcConfig) {
+        throw new Error(`Unsupported SQL function: ${funcName}`);
     }
 
-    if (typeof func === 'object') {
-        return `${func.sql}(${[...func.args, ...args].join(', ')})`;
+    // Handle functions with predefined arguments (like NOW)
+    if (typeof funcConfig === 'object') {
+        const combinedArgs = [...funcConfig.args, ...args];
+        return `${funcConfig.sql}(${combinedArgs.join(', ')})`;
     }
 
-    return `${func}(${args.join(', ')})`;
-};
+    // Handle normal functions
+    if (args.length === 0) {
+        return `${funcConfig}()`;
+    }
+
+    return `${funcConfig}(${args.join(', ')})`;
+}

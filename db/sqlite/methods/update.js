@@ -1,21 +1,20 @@
 import logger from '../logger/logger';
 import builder from '../queryBuilder';
 
-import { getLastUpdatedRow } from '../utils/query-utils';
-
 const update = async params => {
     const { model, args, sqlite } = params;
     const [data = {}, options = {}] = args;
-    const updateQuery = builder.update(model, data, options, sqlite);
-    logger.log(updateQuery);
 
-    await sqlite.instance.execAsync(`${updateQuery}`);
+    // RETURNING gives back the rows that were actually updated
+    // (the paranoid filter is already part of the UPDATE's WHERE).
+    const updateQuery = builder
+        .update(model, data, options, sqlite)
+        .replace(/;\s*$/, '');
+    const query = `${updateQuery} RETURNING *;`;
+    logger.log(query);
 
-    const getLastRowQuery = getLastUpdatedRow(model, options);
-    const result = await sqlite.instance.getAllAsync(getLastRowQuery);
-
-    const lastRow = result[0] || null;
-    return lastRow;
+    const result = await sqlite.instance.getAllAsync(query);
+    return result[0] || null;
 };
 
 const upsert = async params => {

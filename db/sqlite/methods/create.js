@@ -1,6 +1,5 @@
 import logger from '../logger/logger';
 import builder from '../queryBuilder/index';
-import { getLastInsertedRow } from '../utils/query-utils';
 
 async function init(params) {
     const { model, sqlite } = params;
@@ -13,27 +12,30 @@ async function init(params) {
 async function create(params) {
     const { model, args, sqlite } = params;
     const [data = {}] = args;
-    const insertQuery = builder.insert(model, data, sqlite);
-    logger.log(insertQuery);
 
-    await sqlite.instance.execAsync(`${insertQuery}`);
+    // RETURNING makes insert + read a single atomic statement
+    // (no separate last_insert_rowid() lookup that other writes can interleave with)
+    const insertQuery = builder
+        .insert(model, data, sqlite)
+        .replace(/;\s*$/, '');
+    const query = `${insertQuery} RETURNING *;`;
+    logger.log(query);
 
-    const getLastRowQuery = getLastInsertedRow(model, data);
-    const result = await sqlite.instance.getAllAsync(getLastRowQuery);
-
-    const lastRow = result[0] || null;
-    return lastRow;
+    const result = await sqlite.instance.getAllAsync(query);
+    return result[0] || null;
 }
 
 async function bulkCreate(params) {
     const { model, args, sqlite } = params;
     const [data = []] = args;
+    if (data.length === 0) return;
+
     const insertQuery = data
         .map(entry => builder.insert(model, entry, sqlite))
         .join(' ');
     logger.log(insertQuery);
 
-    await sqlite.instance.withExclusiveTransactionAsync(async () => {
+    await sqlite.transaction(async () => {
         await sqlite.instance.execAsync(`${insertQuery}`);
     });
 }
