@@ -1,55 +1,64 @@
 import createInterface from './queryInterface';
 import logger from './logger/logger';
 
-const assertUniqueNames = (items, kind) => {
+const assertUniqueNames = (tasks, kind) => {
     const seen = new Set();
-    for (const { name } of items) {
+    for (const { name } of tasks) {
         if (seen.has(name)) throw new Error(`Duplicate ${kind} name: ${name}`);
         seen.add(name);
     }
 };
 
-// Shared runner for migrate / migrateUndo / seed / seedUndo.
-export const runTasks = async (sqlite, { items, tracker, kind, direction }) => {
-    if (!items) return;
+export const runTasks = async ({
+    sqlite,
+    tasks,
+    registry,
+    direction,
+    successMessage,
+}) => {
+    if (!tasks) return;
 
-    assertUniqueNames(items, kind);
+    const kind = registry.modelName.replace(/s$/i, '').toLowerCase();
+    assertUniqueNames(tasks, kind);
 
-    const sign = direction === 'up' ? 1 : -1;
-    // copy before sorting: never mutate the caller's array
-    const ordered = [...items].sort(
-        (a, b) => sign * a.name.localeCompare(b.name),
-    );
     const queryInterface = createInterface(sqlite);
 
+    const ordered = [...tasks].sort((a, b) =>
+        direction === 'up'
+            ? a.name.localeCompare(b.name)
+            : b.name.localeCompare(a.name),
+    );
+
+    // One transaction for the whole run: if any task throws, everything
+    // (including the bookkeeping rows) is rolled back.
     await sqlite.transaction(async () => {
         try {
-            logger.log(`Running ${direction} ${kind}s...`);
             logger.active = false;
 
+            // one query instead of one per task
             const applied = new Set(
-                (await tracker.findAll()).map(row => row.name),
+                (await registry.findAll()).map(row => row.name),
             );
 
-            for (const item of ordered) {
-                const isApplied = applied.has(item.name);
+            for (const task of ordered) {
+                const isApplied = applied.has(task.name);
                 if (direction === 'up' ? isApplied : !isApplied) continue;
 
-                await item[direction](queryInterface, sqlite);
+                await task[direction](queryInterface, sqlite);
 
                 if (direction === 'up') {
-                    await tracker.create({ name: item.name });
+                    await registry.create({ name: task.name });
                 } else {
-                    await tracker.destroy({ where: { name: item.name } });
+                    await registry.destroy({ where: { name: task.name } });
                 }
 
                 logger.active = true;
-                logger.log(item.name);
+                logger.log(task.name);
                 logger.active = false;
             }
 
             logger.active = true;
-            logger.log(`${kind} ${direction} successful!`);
+            logger.log(successMessage);
         } catch (error) {
             logger.active = true;
             logger.log(`Error running ${kind}s`);

@@ -1,26 +1,5 @@
-import {
-    getPrimaryKey,
-    getAssociation,
-    isMultiAssociation,
-} from './association-utils';
-
-const getSelectedPrimaryKeyAlias = (model, attrs) => {
-    const pk = getPrimaryKey(model);
-
-    for (const attr of attrs) {
-        if (Array.isArray(attr)) {
-            const [source, alias] = attr;
-
-            if (source === pk || source.endsWith(`.${pk}`)) {
-                return alias;
-            }
-        } else if (attr === pk) {
-            return pk;
-        }
-    }
-
-    return pk;
-};
+import { getAssociation, isMultiAssociation } from './association-utils';
+import { getSelectedPrimaryKeyAlias } from './model-utils';
 
 const getNodeData = (row, attributes) =>
     attributes.reduce((data, attribute) => {

@@ -2,8 +2,8 @@ import {
     getTargetModel,
     getAlias,
     getForeignKeyName,
-    getPrimaryKey,
 } from '../utils/association-utils';
+import { getPrimaryKey } from '../utils/model-utils';
 
 const registerAssociation = (
     sourceModel,

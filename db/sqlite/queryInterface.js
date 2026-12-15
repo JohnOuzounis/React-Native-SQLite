@@ -103,7 +103,7 @@ const queryInterfaceMethods = {
     },
 
     bulkDestroy: async ({ sqlite, args }) => {
-        const [modelName, options] = args;
+        const [modelName, options = {}] = args;
         const deleteQuery = queryBuilder.delete({ modelName }, options, sqlite);
 
         await sqlite.instance.execAsync(`${deleteQuery}`);

@@ -1,8 +1,8 @@
 import {
     generateWhereClause,
-    getConflictColumns,
     generateConflictClause,
 } from '../utils/query-utils';
+import { getConflictColumns } from '../utils/model-utils';
 import generateInsert from './insert';
 
 const generateUpsert = (model, data, options, sqlite) => {
@@ -27,10 +27,16 @@ const generateUpsert = (model, data, options, sqlite) => {
         key => !conflictColumns.includes(key),
     );
 
-    const updateValues = [
-        ...updatableColumns.map(key => `${key} = EXCLUDED.${key}`),
-        `updatedAt = DATETIME('now')`,
-    ].join(', ');
+    const updateAssignments = updatableColumns.map(
+        key => `${key} = EXCLUDED.${key}`,
+    );
+
+    // only models with timestamps have an updatedAt column
+    if (model.timestamps) {
+        updateAssignments.push(
+            `updatedAt = ${sqlite.fn('NOW', ...(model.localtime ? ["'localtime'"] : []))}`,
+        );
+    }
 
     const insertQuery = generateInsert(model, columns, sqlite).replace(
         /;$/,
@@ -39,7 +45,10 @@ const generateUpsert = (model, data, options, sqlite) => {
     const conflictClause = generateConflictClause(conflictColumns);
     const whereClause = generateWhereClause(model.modelName, where);
 
-    const upsertQuery = `${insertQuery}${conflictClause} DO UPDATE SET ${updateValues};`;
+    const action = updateAssignments.length
+        ? `DO UPDATE SET ${updateAssignments.join(', ')}`
+        : 'DO NOTHING';
+    const upsertQuery = `${insertQuery}${conflictClause} ${action};`;
 
     return upsertQuery;
 };

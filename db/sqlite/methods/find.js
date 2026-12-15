@@ -1,6 +1,7 @@
 import logger from '../logger/logger';
 import builder from '../queryBuilder';
 import { getGroupedResults } from '../utils/result-utils';
+import { getPrimaryKey } from '../utils/model-utils';
 
 const findAll = async params => {
     const { model, args, sqlite } = params;
@@ -18,9 +19,7 @@ const findByPk = async params => {
     const { model, args, sqlite } = params;
     const [pk, options = {}] = args;
 
-    const [sourceKey] = Object.entries(model.attributes).find(
-        ([, attribute]) => attribute.primaryKey === true,
-    ) || ['id'];
+    const sourceKey = getPrimaryKey(model);
 
     options.where = {
         [sourceKey]: pk,

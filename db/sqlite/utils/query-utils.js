@@ -1,43 +1,49 @@
 import { Op } from '../operations';
 import { getAssociation } from './association-utils';
 
-export const parseValue = value => {
-    if (value === null) return 'NULL';
+const VALID_OPERATORS = new Set(Object.values(Op));
 
-    if (typeof value === 'string') {
-        return `'${value.replace(/'/g, "''")}'`;
+const quoteIdent = name => `\`${String(name).replace(/`/g, '``')}\``;
+
+const toInt = (value, label) => {
+    const n = Number(value);
+    if (!Number.isInteger(n) || n < 0) {
+        throw new TypeError(`${label} must be a non-negative integer`);
     }
+    return n;
+};
 
+/**
+ * Single place that turns a JS value into a SQL literal.
+ * - Dates are written as UTC 'YYYY-MM-DD HH:MM:SS.mmm' so they sort/compare
+ *   consistently with DATETIME('now').
+ * - { sql: '...' } objects are raw SQL fragments (used by sqlite.fn()).
+ */
+export const serializeValue = value => {
+    if (value === null || value === undefined) return 'NULL';
+    if (typeof value === 'string') return `'${value.replace(/'/g, "''")}'`;
+    if (typeof value === 'boolean') return value ? 1 : 0;
+    if (typeof value === 'number') {
+        if (!Number.isFinite(value)) {
+            throw new TypeError(`Cannot serialize number ${value}`);
+        }
+        return value;
+    }
+    if (typeof value === 'bigint') return value.toString();
     if (value instanceof Date) {
-        return `'${value.toISOString()}'`;
+        if (Number.isNaN(value.getTime())) {
+            throw new TypeError('Cannot serialize an invalid Date');
+        }
+        return `'${value.toISOString().replace('T', ' ').replace('Z', '')}'`;
     }
-
-    return value;
+    if (typeof value === 'object' && typeof value.sql === 'string') {
+        return value.sql;
+    }
+    throw new TypeError(`Unsupported value type: ${typeof value}`);
 };
 
-export const getLastInsertedRow = (model, data) => {
-    const pk =
-        Object.keys(model.attributes).filter(
-            attr => model.attributes[attr].primaryKey,
-        )[0] || 'id';
-
-    const value = data[pk]
-        ? parseValue(data[pk])
-        : `(SELECT (last_insert_rowid()))`;
-
-    const getLastRowQuery = `SELECT * FROM ${model.modelName} WHERE ${pk} = ${value};`;
-    return getLastRowQuery;
-};
-
-export const getLastUpdatedRow = (model, options) => {
-    const getLastRowQuery = `SELECT * FROM ${model.modelName} ${generateWhereClause(model.modelName, options.where)};`;
-    return getLastRowQuery;
-};
-
-export const getConflictColumns = attributes =>
-    Object.keys(attributes).filter(
-        attr => attributes[attr].primaryKey || attributes[attr].unique,
-    );
+// kept for backwards compatibility
+export const parseValue = serializeValue;
 
 export const generateColumns = (attributes, include) => {
     if (!attributes || attributes.length === 0) return '*';
@@ -76,28 +82,43 @@ export const generateColumns = (attributes, include) => {
     return [...mainColumns, ...includeColumns].join(', ');
 };
 
+const isOperatorObject = value =>
+    typeof value === 'object' &&
+    value !== null &&
+    !Array.isArray(value) &&
+    !(value instanceof Date);
+
 export const generateWhereClause = (modelName, where) => {
     if (!where || Object.keys(where).length === 0) return '';
 
+    const column = key => `${quoteIdent(modelName)}.${quoteIdent(key)}`;
+
     const buildCondition = ([key, condition]) => {
         if (Array.isArray(condition)) {
-            const values = condition.map(parseValue).join(', ');
-            return `\`${modelName}\`.\`${key}\` ${Op.IN} (${values})`;
+            const values = condition.map(v => serializeValue(v)).join(', ');
+            return `${column(key)} ${Op.IN} (${values})`;
         }
 
-        if (typeof condition === 'object' && condition !== null) {
+        if (condition === null) {
+            return `${column(key)} ${Op.IS} NULL`;
+        }
+
+        if (isOperatorObject(condition)) {
             const clauses = Object.entries(condition).map(([op, value]) => {
+                if (!VALID_OPERATORS.has(op)) {
+                    throw new Error(`Unsupported operator: ${op}`);
+                }
                 if (Array.isArray(value)) {
-                    const values = value.map(parseValue).join(', ');
-                    return `\`${modelName}\`.\`${key}\` ${op} (${values})`;
+                    const values = value.map(v => serializeValue(v)).join(', ');
+                    return `${column(key)} ${op} (${values})`;
                 }
 
-                return `\`${modelName}\`.\`${key}\` ${op} ${parseValue(value)}`;
+                return `${column(key)} ${op} ${serializeValue(value)}`;
             });
             return clauses.join(' AND ');
         }
 
-        return `\`${modelName}\`.\`${key}\` ${Op.EQ} ${parseValue(condition)}`;
+        return `${column(key)} ${Op.EQ} ${serializeValue(condition)}`;
     };
 
     const buildClause = where => {
@@ -118,23 +139,29 @@ export const generateWhereClause = (modelName, where) => {
     return ` WHERE ${buildClause(where)}`;
 };
 
-export const generateLimitClause = limit => (limit ? ` LIMIT ${limit}` : '');
+export const generateLimitClause = limit =>
+    limit ? ` LIMIT ${toInt(limit, 'limit')}` : '';
 
 export const generateOffsetClause = offset =>
-    offset ? ` OFFSET ${offset}` : '';
+    offset ? ` OFFSET ${toInt(offset, 'offset')}` : '';
 
 export const generateOrderByClause = (model, order) => {
-    return order
-        ? ` ORDER BY ${order
-              .map(([col, dir]) => `'${model}'.'${col}' ${dir}`)
-              .join(', ')}`
-        : '';
+    if (!order || order.length === 0) return '';
+
+    const parts = order.map(([col, dir]) => {
+        const direction =
+            String(dir ?? 'ASC').toUpperCase() === 'DESC' ? 'DESC' : 'ASC';
+        return `${quoteIdent(model)}.${quoteIdent(col)} ${direction}`;
+    });
+    return ` ORDER BY ${parts.join(', ')}`;
 };
 
 export const generateGroupByClause = (model, group) => {
-    return group
-        ? ` GROUP BY ${group.map(col => `'${model}'.'${col}'`).join(', ')}`
-        : '';
+    if (!group || group.length === 0) return '';
+
+    return ` GROUP BY ${group
+        .map(col => `${quoteIdent(model)}.${quoteIdent(col)}`)
+        .join(', ')}`;
 };
 
 export const generateConflictClause = conflictColumns => {

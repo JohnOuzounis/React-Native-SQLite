@@ -1,4 +1,4 @@
-import { generateWhereClause, serializeValue } from '../utils';
+import { generateWhereClause, serializeValue } from '../utils/query-utils';
 import { Op } from '../operations';
 
 export const generateUpdate = (model, data, options = {}, sqlite) => {

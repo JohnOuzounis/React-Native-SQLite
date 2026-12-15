@@ -6,9 +6,9 @@ import {
     generateOffsetClause,
     generateOrderByClause,
     generateWhereClause,
-} from '../utils/utils';
+} from '../utils/query-utils';
 
-const generateSelectCount = (model, options) => {
+const generateSelectCount = (model, options, sqlite) => {
     const {
         where,
         attributes,
@@ -31,7 +31,11 @@ const generateSelectCount = (model, options) => {
     const limitClause = generateLimitClause(limit);
     const offsetClause = generateOffsetClause(offset);
     const orderbyClause = generateOrderByClause(model.modelName, order);
-    const includeClause = generateIncludeClause(model.modelName, include);
+    const includeClause = generateIncludeClause(
+        model.modelName,
+        include,
+        sqlite,
+    );
     const groupByClause = generateGroupByClause(model.modelName, groupBy);
 
     // clause order matters in SQL: WHERE -> GROUP BY -> ORDER BY -> LIMIT -> OFFSET

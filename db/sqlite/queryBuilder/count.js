@@ -1,5 +1,8 @@
 import { Op } from '../operations';
-import { generateGroupByClause, generateWhereClause } from '../utils/utils';
+import {
+    generateGroupByClause,
+    generateWhereClause,
+} from '../utils/query-utils';
 
 // NOTE: now receives the model (not just its name) so soft-deleted rows can be excluded
 const generateCount = (model, where, as = 'count', groupBy) => {
