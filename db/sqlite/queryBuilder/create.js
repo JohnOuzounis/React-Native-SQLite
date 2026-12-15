@@ -1,4 +1,3 @@
-import { datatypes } from '../datatypes';
 import { rules } from '../utils/column-rules';
 
 const setTimestamps = (model, sqlite) => {

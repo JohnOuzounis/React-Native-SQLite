@@ -1,4 +1,3 @@
-import { datatypes } from '../datatypes';
 import { rules } from '../utils/column-rules';
 
 const defineColumn = (attributeName, attributeConfig) => {

@@ -1,3 +1,5 @@
+import { datatypes } from '../datatypes';
+
 export const rules = {
     primaryKey: () => ' PRIMARY KEY',
     autoIncrement: attribute =>
