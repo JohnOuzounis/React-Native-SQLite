@@ -11,6 +11,6 @@ npm-debug.*
 web-build/
 package-lock.json
 .env
-
+android
 # macOS
 .DS_Store

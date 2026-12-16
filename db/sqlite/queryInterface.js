@@ -1,4 +1,5 @@
 import queryBuilder from './queryBuilder';
+import { runStatements } from './database-client';
 
 const queryInterfaceMethods = {
     createTable: async ({ sqlite, args }) => {
@@ -86,14 +87,16 @@ const queryInterfaceMethods = {
         const [modelName, records = []] = args;
         if (records.length === 0) return;
 
-        const insertQuery = records
-            .map(entry => queryBuilder.insert({ modelName }, entry, sqlite))
-            .join(' ');
+        const statements = queryBuilder.bulkInsert(
+            { modelName },
+            records,
+            sqlite,
+        );
 
         // joins the surrounding migration/seed transaction when there is one
-        await sqlite.transaction(async () => {
-            await sqlite.instance.execAsync(`${insertQuery}`);
-        });
+        await sqlite.transaction(() =>
+            runStatements(sqlite.instance, statements),
+        );
     },
 
     bulkUpdate: async ({ sqlite, args }) => {
@@ -104,9 +107,13 @@ const queryInterfaceMethods = {
 
     bulkDestroy: async ({ sqlite, args }) => {
         const [modelName, options = {}] = args;
-        const deleteQuery = queryBuilder.delete({ modelName }, options, sqlite);
+        const { sql, params } = queryBuilder.delete(
+            { modelName },
+            options,
+            sqlite,
+        );
 
-        await sqlite.instance.execAsync(`${deleteQuery}`);
+        await sqlite.instance.runAsync(sql, params);
     },
 };
 

@@ -1,5 +1,6 @@
 import logger from '../logger/logger';
 import builder from '../queryBuilder/index';
+import { runStatements } from '../database-client';
 
 async function init(params) {
     const { model, sqlite } = params;
@@ -14,14 +15,11 @@ async function create(params) {
     const [data = {}] = args;
 
     // RETURNING makes insert + read a single atomic statement
-    // (no separate last_insert_rowid() lookup that other writes can interleave with)
-    const insertQuery = builder
-        .insert(model, data, sqlite)
-        .replace(/;\s*$/, '');
-    const query = `${insertQuery} RETURNING *;`;
-    logger.log(query);
+    const { sql, params: binds } = builder.insert(model, data, sqlite);
+    const query = `${sql.replace(/;\s*$/, '')} RETURNING *;`;
+    logger.log(query, binds);
 
-    const result = await sqlite.instance.getAllAsync(query);
+    const result = await sqlite.instance.getAllAsync(query, binds);
     return result[0] || null;
 }
 
@@ -30,14 +28,12 @@ async function bulkCreate(params) {
     const [data = []] = args;
     if (data.length === 0) return;
 
-    const insertQuery = data
-        .map(entry => builder.insert(model, entry, sqlite))
-        .join(' ');
-    logger.log(insertQuery);
+    const statements = builder.bulkInsert(model, data, sqlite);
+    logger.log(
+        `bulkCreate: ${data.length} rows in ${statements.length} statement(s)`,
+    );
 
-    await sqlite.transaction(async () => {
-        await sqlite.instance.execAsync(`${insertQuery}`);
-    });
+    await sqlite.transaction(() => runStatements(sqlite.instance, statements));
 }
 
 export default { init, create, bulkCreate };

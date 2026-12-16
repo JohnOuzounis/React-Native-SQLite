@@ -1,17 +1,18 @@
-import {
-    generateWhereClause,
-    generateConflictClause,
-} from '../utils/query-utils';
+import { generateConflictClause, quoteIdent } from '../utils/query-utils';
 import { getConflictColumns } from '../utils/model-utils';
 import generateInsert from './insert';
 
 const generateUpsert = (model, data, options, sqlite) => {
-    const { where } = options;
     const { attributes } = model;
-    const columns = { ...data };
+
+    // undefined = "not provided" (the insert builder drops those keys too)
+    const columns = {};
+    for (const [key, value] of Object.entries(data)) {
+        if (value !== undefined) columns[key] = value;
+    }
 
     const filteredAttributes = Object.entries(attributes)
-        .filter(([attrName, config]) => columns.hasOwnProperty(attrName))
+        .filter(([attrName]) => columns.hasOwnProperty(attrName))
         .reduce((acc, [attrName, config]) => {
             acc[attrName] = config;
             return acc;
@@ -23,34 +24,26 @@ const generateUpsert = (model, data, options, sqlite) => {
             : filteredAttributes,
     );
 
-    const updatableColumns = Object.keys(data).filter(
-        key => !conflictColumns.includes(key),
-    );
-
-    const updateAssignments = updatableColumns.map(
-        key => `${key} = EXCLUDED.${key}`,
-    );
+    const updateAssignments = Object.keys(columns)
+        .filter(key => !conflictColumns.includes(key))
+        .map(key => `${quoteIdent(key)} = EXCLUDED.${quoteIdent(key)}`);
 
     // only models with timestamps have an updatedAt column
     if (model.timestamps) {
         updateAssignments.push(
-            `updatedAt = ${sqlite.fn('NOW', ...(model.localtime ? ["'localtime'"] : []))}`,
+            `${quoteIdent('updatedAt')} = ${sqlite.fn('NOW', ...(model.localtime ? ["'localtime'"] : []))}`,
         );
     }
 
-    const insertQuery = generateInsert(model, columns, sqlite).replace(
-        /;$/,
-        '',
-    );
+    const { sql, params } = generateInsert(model, columns, sqlite);
+    const insertQuery = sql.replace(/;\s*$/, '');
     const conflictClause = generateConflictClause(conflictColumns);
-    const whereClause = generateWhereClause(model.modelName, where);
 
     const action = updateAssignments.length
         ? `DO UPDATE SET ${updateAssignments.join(', ')}`
         : 'DO NOTHING';
-    const upsertQuery = `${insertQuery}${conflictClause} ${action};`;
 
-    return upsertQuery;
+    return { sql: `${insertQuery}${conflictClause} ${action};`, params };
 };
 
 export default generateUpsert;

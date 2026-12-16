@@ -1,4 +1,8 @@
-import { generateWhereClause } from '../utils/query-utils';
+import {
+    createBinder,
+    generateWhereClause,
+    quoteIdent,
+} from '../utils/query-utils';
 import generateUpdate from './update';
 
 const generateDelete = (model, options = {}, sqlite) => {
@@ -14,10 +18,13 @@ const generateDelete = (model, options = {}, sqlite) => {
         );
     }
 
-    const whereClause = generateWhereClause(model.modelName, where);
-    const deleteQuery = `DELETE FROM ${model.modelName}${whereClause};`;
+    const binder = createBinder();
+    const whereClause = generateWhereClause(model.modelName, where, binder);
 
-    return deleteQuery;
+    return {
+        sql: `DELETE FROM ${quoteIdent(model.modelName)}${whereClause};`,
+        params: binder.params,
+    };
 };
 
 export default generateDelete;

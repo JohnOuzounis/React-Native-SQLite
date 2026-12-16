@@ -4,10 +4,10 @@ import builder from '../queryBuilder';
 const destroy = async params => {
     const { model, args, sqlite } = params;
     const [options = {}] = args;
-    const deleteQuery = builder.delete(model, options, sqlite);
-    logger.log(deleteQuery);
+    const { sql, params: binds } = builder.delete(model, options, sqlite);
+    logger.log(sql, binds);
 
-    await sqlite.instance.execAsync(`${deleteQuery}`);
+    await sqlite.instance.runAsync(sql, binds);
 };
 
 const drop = async params => {

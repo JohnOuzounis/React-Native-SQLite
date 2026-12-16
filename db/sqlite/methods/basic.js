@@ -6,9 +6,9 @@ const count = async params => {
     const [options = {}] = args;
     const { where, as = 'count', groupBy } = options;
 
-    const countQuery = builder.count(model, where, as, groupBy);
-    logger.log(countQuery);
-    const result = await sqlite.instance?.getAllAsync(countQuery);
+    const { sql, params: binds } = builder.count(model, where, as, groupBy);
+    logger.log(sql, binds);
+    const result = await sqlite.instance?.getAllAsync(sql, binds);
 
     return result?.[0]?.[as] || 0;
 };
