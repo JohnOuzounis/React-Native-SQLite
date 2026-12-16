@@ -1,140 +1,65 @@
-import { getAssociation, isMultiAssociation } from './association-utils';
-import { getSelectedPrimaryKeyAlias } from './model-utils';
+const makeData = (row, spec) => {
+    const data = {};
 
-const getNodeData = (row, attributes) =>
-    attributes.reduce((data, attribute) => {
-        if (Array.isArray(attribute)) {
-            data[attribute[1]] = row[attribute[1]];
-        } else {
-            data[attribute] = row[attribute];
-        }
-
-        return data;
-    }, {});
-
-const getAssociationNode = (parentNode, associationName, childId) => {
-    parentNode.__children ??= {};
-    parentNode.__children[associationName] ??= new Map();
-
-    const childMap = parentNode.__children[associationName];
-
-    return {
-        childMap,
-        childNode: childMap.get(childId),
-    };
-};
-
-const attachChild = (parentNode, associationName, childNode, isMany) => {
-    if (isMany) {
-        parentNode[associationName] ??= [];
-        parentNode[associationName].push(childNode);
+    if (spec.columns) {
+        for (const { sqlAlias, key } of spec.columns) data[key] = row[sqlAlias];
     } else {
-        parentNode[associationName] = childNode;
+        // root selected with `Table.*`: copy everything that isn't an included column
+        for (const column of Object.keys(row)) {
+            if (!spec.reserved.has(column)) data[column] = row[column];
+        }
+    }
+
+    return data;
+};
+
+const createEntry = (row, spec, nodes) => {
+    const data = makeData(row, spec);
+
+    // consistent shape: hasMany -> [], belongsTo/hasOne -> null when nothing matched
+    for (const node of nodes) data[node.key] = node.isMany ? [] : null;
+
+    return { data, seen: new Map() };
+};
+
+const attach = (parent, row, nodes) => {
+    for (const node of nodes) {
+        const id = row[node.pk.sqlAlias];
+        if (id === null || id === undefined) continue; // LEFT JOIN without a match
+
+        let ids = parent.seen.get(node);
+        if (!ids) parent.seen.set(node, (ids = new Map()));
+
+        let child = ids.get(id);
+        if (!child) {
+            child = createEntry(row, node, node.children);
+            ids.set(id, child);
+
+            if (node.isMany) parent.data[node.key].push(child.data);
+            else parent.data[node.key] = child.data;
+        }
+
+        if (node.children.length) attach(child, row, node.children);
     }
 };
 
-const processIncludes = (parentNode, row, includes, parentModel, sqlite) => {
-    for (const include of includes) {
-        const { as, attributes, include: nested = [], model } = include;
+/** Flat joined rows -> nested objects, using the plan from buildIncludePlan(). */
+export const hydrateResults = (rows, plan) => {
+    if (!plan || plan.children.length === 0) return rows;
 
-        const association = getAssociation(
-            parentModel.modelName,
-            model,
-            sqlite,
-            as,
-        );
+    const roots = new Map();
 
-        if (!association) {
-            throw new Error(
-                `Association "${model}" not found on model "${parentModel.modelName}"`,
-            );
+    for (const row of rows) {
+        const id = row[plan.pk.sqlAlias];
+
+        let root = roots.get(id);
+        if (!root) {
+            root = createEntry(row, plan, plan.children);
+            roots.set(id, root);
         }
 
-        const associationName = as || association.as;
-        const childModel = association.target;
-        const childAttributes =
-            attributes || Object.keys(childModel.attributes);
-
-        const childId =
-            row[getSelectedPrimaryKeyAlias(childModel, childAttributes)];
-
-        if (childId == null) {
-            continue;
-        }
-
-        const { childMap, childNode: existingNode } = getAssociationNode(
-            parentNode,
-            associationName,
-            childId,
-        );
-
-        let childNode = existingNode;
-
-        if (!childNode) {
-            childNode = getNodeData(row, childAttributes);
-
-            childMap.set(childId, childNode);
-
-            const isMany = isMultiAssociation(association.associationType);
-            attachChild(parentNode, associationName, childNode, isMany);
-        }
-
-        if (nested.length) {
-            processIncludes(childNode, row, nested, childModel, sqlite);
-        }
-    }
-};
-
-const cleanNode = node => {
-    if (node.__children) {
-        Object.values(node.__children).forEach(children => {
-            children.forEach(cleanNode);
-        });
-
-        delete node.__children;
+        attach(root, row, plan.children);
     }
 
-    Object.values(node).forEach(value => {
-        if (Array.isArray(value)) {
-            value.forEach(child => {
-                if (child && typeof child === 'object') {
-                    cleanNode(child);
-                }
-            });
-        }
-    });
-};
-
-export const getGroupedResults = (results, model, options = {}, sqlite) => {
-    const { include, attributes } = options;
-
-    if (!include?.length) {
-        return results;
-    }
-
-    const rootModel = sqlite.models[model.modelName];
-    const rootAttributes = attributes || Object.keys(rootModel.attributes);
-
-    const rootIdColumn = getSelectedPrimaryKeyAlias(rootModel, rootAttributes);
-
-    const rootMap = new Map();
-
-    for (const row of results) {
-        const rootId = row[rootIdColumn];
-
-        let rootNode = rootMap.get(rootId);
-
-        if (!rootNode) {
-            rootNode = getNodeData(row, rootAttributes);
-            rootMap.set(rootId, rootNode);
-        }
-
-        processIncludes(rootNode, row, include, rootModel, sqlite);
-    }
-
-    const groupedResults = Array.from(rootMap.values());
-
-    groupedResults.forEach(cleanNode);
-
-    return groupedResults;
+    return Array.from(roots.values(), root => root.data);
 };

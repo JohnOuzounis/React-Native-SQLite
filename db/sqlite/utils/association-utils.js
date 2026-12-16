@@ -18,24 +18,33 @@ export const getTargetModel = (sqlite, target) => {
     return model;
 };
 
-export const getAssociation = (
-    sourceModelName,
-    targetModelName,
-    sqlite,
-    alias,
-) => {
-    const sourceModel = sqlite.models[sourceModelName];
+/**
+ * Finds an association on `sourceModel` by alias ("items") or, failing that, by
+ * target model name ("OrderItems") when that is unambiguous.
+ */
+export const resolveAssociation = (sourceModel, ref) => {
+    const associations = sourceModel.associations ?? {};
 
-    if (!sourceModel?.associations) {
-        return null;
+    if (associations[ref]) return associations[ref];
+
+    const matches = Object.values(associations).filter(
+        association => association.target.modelName === ref,
+    );
+
+    if (matches.length === 1) return matches[0];
+
+    const available = Object.keys(associations).join(', ') || 'none';
+
+    if (matches.length > 1) {
+        throw new Error(
+            `"${ref}" matches several associations on "${sourceModel.modelName}" (${matches
+                .map(match => match.as)
+                .join(', ')}): include it by alias`,
+        );
     }
 
-    if (alias) {
-        return sourceModel.associations[alias] ?? null;
-    }
-
-    return Object.values(sourceModel.associations).find(
-        association => association.target.modelName === targetModelName,
+    throw new Error(
+        `Association "${ref}" not found on "${sourceModel.modelName}" (available: ${available})`,
     );
 };
 

@@ -1,5 +1,4 @@
 import { Op } from '../operations';
-import { getAssociation } from './association-utils';
 
 const COMPARISON_OPERATORS = new Set([
     Op.EQ,
@@ -68,43 +67,6 @@ export const createBinder = () => {
         return '?';
     };
     return { params, bind };
-};
-
-export const generateColumns = (attributes, include) => {
-    if (!attributes || attributes.length === 0) return '*';
-
-    const processIncludeColumns = includeArray => {
-        return includeArray.flatMap(joinObj => {
-            const columns = (joinObj.attributes || []).map(attr => {
-                if (Array.isArray(attr)) {
-                    const func = attr[0];
-                    const alias = attr[1];
-                    return `${func} AS ${alias}`;
-                }
-
-                const tableRef = joinObj.as || joinObj.model;
-                return `${tableRef}.${attr}`;
-            });
-
-            if (joinObj.include) {
-                return [...columns, ...processIncludeColumns(joinObj.include)];
-            }
-            return columns;
-        });
-    };
-
-    const mainColumns = attributes.map(attr => {
-        if (Array.isArray(attr)) {
-            const func = attr[0];
-            const alias = attr[1];
-            return `${func} AS ${alias}`;
-        }
-        return attr;
-    });
-
-    const includeColumns = include ? processIncludeColumns(include) : [];
-
-    return [...mainColumns, ...includeColumns].join(', ');
 };
 
 const isOperatorObject = value =>
@@ -220,83 +182,4 @@ export const generateConflictClause = conflictColumns => {
             : '';
 
     return conflictClause;
-};
-
-export const generateIncludeClause = (modelName, include = [], sqlite) => {
-    if (include.length === 0) return '';
-
-    const processInclude = (
-        includeArray,
-        parentModel = modelName,
-        parentTableRef = modelName,
-    ) => {
-        return includeArray
-            .map(joinObj => {
-                const {
-                    model,
-                    as,
-                    on: joinOn,
-                    type = 'INNER',
-                    include: nestedInclude = [],
-                } = joinObj;
-
-                const association = getAssociation(
-                    parentModel,
-                    model,
-                    sqlite,
-                    as,
-                );
-
-                if (!association) {
-                    throw new Error(
-                        `Association "${model}" not found on model "${parentModel}"`,
-                    );
-                }
-
-                const tableRef = as || association.as || model.toLowerCase();
-
-                let leftSide;
-                let rightSide;
-
-                if (joinOn) {
-                    const [leftCol, rightCol] = joinOn;
-
-                    leftSide = `${parentTableRef}.${leftCol}`;
-                    rightSide = `${tableRef}.${rightCol}`;
-                } else {
-                    switch (association.associationType) {
-                        case 'belongsTo':
-                            leftSide = `${parentTableRef}.${association.foreignKey}`;
-                            rightSide = `${tableRef}.${association.referenceKey}`;
-                            break;
-
-                        case 'hasOne':
-                        case 'hasMany':
-                            leftSide = `${parentTableRef}.${association.referenceKey}`;
-                            rightSide = `${tableRef}.${association.foreignKey}`;
-                            break;
-
-                        default:
-                            throw new Error(
-                                `Unsupported association type: ${association.associationType}`,
-                            );
-                    }
-                }
-
-                let joinClause = ` ${type.toUpperCase()} JOIN ${model} ${tableRef} ON ${leftSide} = ${rightSide}`;
-
-                if (nestedInclude.length) {
-                    joinClause += processInclude(
-                        nestedInclude,
-                        model,
-                        tableRef,
-                    );
-                }
-
-                return joinClause;
-            })
-            .join(' ');
-    };
-
-    return processInclude(include);
 };

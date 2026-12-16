@@ -3,22 +3,22 @@ export const getPrimaryKey = model =>
         ([, attribute]) => attribute.primaryKey,
     )?.[0] || 'id';
 
-export const getSelectedPrimaryKeyAlias = (model, attributes) => {
-    const primaryKey = getPrimaryKey(model);
+/**
+ * Columns selected for an included model when the caller gives no `attributes`:
+ * primary key + declared attributes + foreign keys from its belongsTo associations.
+ */
+export const getDefaultAttributes = model => {
+    const names = new Set([getPrimaryKey(model)]);
 
-    for (const attribute of attributes) {
-        if (Array.isArray(attribute)) {
-            const [source, alias] = attribute;
+    for (const name of Object.keys(model.attributes ?? {})) names.add(name);
 
-            if (source === primaryKey || source.endsWith(`.${primaryKey}`)) {
-                return alias;
-            }
-        } else if (attribute === primaryKey) {
-            return primaryKey;
+    for (const association of Object.values(model.associations ?? {})) {
+        if (association.associationType === 'belongsTo') {
+            names.add(association.foreignKey);
         }
     }
 
-    return primaryKey;
+    return [...names];
 };
 
 export const getConflictColumns = attributes =>
