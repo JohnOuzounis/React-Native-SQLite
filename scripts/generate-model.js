@@ -12,7 +12,7 @@ if (!modelName) {
 
 const projectRoot = process.cwd();
 
-const configFile = path.join(projectRoot, 'config', 'sqlite.conf.json');
+const configFile = path.join(projectRoot, 'config', 'sqlite.conf');
 
 let config = {};
 
