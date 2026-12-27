@@ -3,7 +3,7 @@
     "version": "1.2.2",
     "main": "./index.js",
     "scripts": {
-        "build": "powershell -ExecutionPolicy Bypass -Command \"eas build -p android --profile production\"",
+        "build": "eas build -p android --profile production",
         "start": "expo start"
     },
     "dependencies": {
@@ -40,9 +40,11 @@
         "type": "git",
         "url": "https://github.com/JohnOuzounis/React-Native-SQLite.git"
     },
+    "types": "./types.d.ts",
     "files": [
         "db/sqlite",
         "context",
-        "index.js"
+        "index.js",
+        "types.d.ts"
     ]
 }
