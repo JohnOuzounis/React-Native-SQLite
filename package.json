@@ -44,5 +44,10 @@
         "db/sqlite",
         "context",
         "index.js"
-    ]
+    ],
+    "bin": {
+        "sqlite-migration": "./scripts/generate-migration.js",
+        "sqlite-seeder": "./scripts/generate-seeder.js",
+        "sqlite-model": "./scripts/generate-model.js"
+    }
 }
