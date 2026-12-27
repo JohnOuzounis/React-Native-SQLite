@@ -1,4 +1,5 @@
 import queryBuilder from './queryBuilder';
+import { runStatements } from './database-client';
 
 const queryInterfaceMethods = {
     createTable: async ({ sqlite, args }) => {
@@ -35,7 +36,7 @@ const queryInterfaceMethods = {
             'DROPCOLUMN',
             {
                 columnName,
-            }
+            },
         );
 
         await sqlite.instance.execAsync(`${dropColumnQuery}`);
@@ -83,14 +84,19 @@ const queryInterfaceMethods = {
     },
 
     bulkCreate: async ({ sqlite, args }) => {
-        const [modelName, records] = args;
-        const insertQuery = records
-            .map(entry => queryBuilder.insert({ modelName }, entry, sqlite))
-            .join(' ');
+        const [modelName, records = []] = args;
+        if (records.length === 0) return;
 
-        await sqlite.instance.withExclusiveTransactionAsync(async () => {
-            await sqlite.instance.execAsync(`${insertQuery}`);
-        });
+        const statements = queryBuilder.bulkInsert(
+            { modelName },
+            records,
+            sqlite,
+        );
+
+        // joins the surrounding migration/seed transaction when there is one
+        await sqlite.transaction(() =>
+            runStatements(sqlite.instance, statements),
+        );
     },
 
     bulkUpdate: async ({ sqlite, args }) => {
@@ -100,10 +106,14 @@ const queryInterfaceMethods = {
     },
 
     bulkDestroy: async ({ sqlite, args }) => {
-        const [modelName, options] = args;
-        const deleteQuery = queryBuilder.delete({ modelName }, options);
+        const [modelName, options = {}] = args;
+        const { sql, params } = queryBuilder.delete(
+            { modelName },
+            options,
+            sqlite,
+        );
 
-        await sqlite.instance.execAsync(`${deleteQuery}`);
+        await sqlite.instance.runAsync(sql, params);
     },
 };
 

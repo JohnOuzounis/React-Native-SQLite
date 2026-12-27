@@ -1,22 +1,4 @@
-import { datatypes } from '../datatypes';
-
-const rules = {
-    primaryKey: () => ' PRIMARY KEY',
-    autoIncrement: attribute =>
-        attribute.type === datatypes.INTEGER ? ' AUTOINCREMENT' : '',
-    allowNull: attribute => (attribute.allowNull === false ? ' NOT NULL' : ''),
-    unique: () => ' UNIQUE',
-    check: (attribute, name) =>
-        Array.isArray(attribute.check)
-            ? ` CHECK (${name} IN (${attribute.check
-                  .map(att => `'${att}'`)
-                  .join(', ')}))`
-            : '',
-    defaultValue: attribute =>
-        attribute.defaultValue !== undefined
-            ? ` DEFAULT (${attribute.defaultValue})`
-            : '',
-};
+import { rules } from '../utils/column-rules';
 
 const setTimestamps = (model, sqlite) => {
     const { attributes, timestamps, localtime, paranoid } = model;
@@ -89,13 +71,13 @@ const createAssociationConstraints = model => {
     const { associations } = model;
     if (!associations || !associations.belongsTo) return constraints;
 
-    associations.belongsTo.forEach(element => {
-        const { foreignKey, target, referenceKey, onDelete, onUpdate } =
-            element;
+    // associations.belongsTo.forEach(element => {
+    //     const { foreignKey, target, referenceKey, onDelete, onUpdate } =
+    //         element;
 
-        const constraint = `FOREIGN KEY (${foreignKey}) REFERENCES ${target}(${referenceKey}) ON DELETE ${onDelete} ON UPDATE ${onUpdate}`;
-        constraints.push(constraint);
-    });
+    //     const constraint = `FOREIGN KEY (${foreignKey}) REFERENCES ${target}(${referenceKey}) ON DELETE ${onDelete} ON UPDATE ${onUpdate}`;
+    //     constraints.push(constraint);
+    // });
 
     return constraints;
 };

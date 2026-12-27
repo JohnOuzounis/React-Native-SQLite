@@ -1,158 +1,155 @@
-const getForeignKeyName = (model, options, sqlite) => {
-    return (
-        options.foreignKey || {
-            name: `${model.modelName.toLowerCase()}Id`,
-            type: sqlite.datatypes.INTEGER,
-        }
-    );
-};
+import {
+    getTargetModel,
+    getAlias,
+    getForeignKeyName,
+} from '../utils/association-utils';
+import { getPrimaryKey } from '../utils/model-utils';
 
-const belongsTo = params => {
-    const { model, args, sqlite } = params;
-    const [target, options = {}] = args;
-    const targetModel = sqlite.models[target];
+const registerAssociation = (
+    sourceModel,
+    alias,
+    associationType,
+    targetModel,
+    foreignKey,
+    referenceKey,
+) => {
+    sourceModel.associations ??= {};
 
-    const foreignKey = getForeignKeyName(targetModel, options, sqlite);
-    const [referenceKey] = Object.entries(targetModel.attributes).find(
-        ([, attribute]) => attribute.primaryKey === true
-    ) || ['id'];
-
-    if (!model.attributes[foreignKey.name]) {
-        model.attributes[foreignKey.name] = {
-            type: foreignKey.type,
-        };
+    if (sourceModel.associations[alias]) {
+        throw new Error(
+            `Association alias "${alias}" already exists on "${sourceModel.modelName}"`,
+        );
     }
 
-    model.associations = model.associations || {};
-    model.associations.belongsTo = model.associations.belongsTo || [];
-
-    model.associations.belongsTo.push({
-        target: targetModel.modelName,
-        foreignKey: foreignKey.name,
+    sourceModel.associations[alias] = {
+        as: alias,
+        associationType,
+        target: targetModel,
+        foreignKey,
         referenceKey,
-        onDelete: options.onDelete || 'SET NULL',
-        onUpdate: 'CASCADE',
-    });
+    };
 };
 
-const belongsToMany = params => {
-    const { model, args, sqlite } = params;
+const createAssociation =
+    associationType =>
+    ({ model, args, sqlite }) => {
+        const [target, options = {}] = args;
+
+        const targetModel = getTargetModel(sqlite, target);
+
+        const foreignKey =
+            associationType === 'belongsTo'
+                ? getForeignKeyName(targetModel, options)
+                : getForeignKeyName(model, options);
+
+        const referenceKey =
+            associationType === 'belongsTo'
+                ? getPrimaryKey(targetModel)
+                : getPrimaryKey(model);
+
+        registerAssociation(
+            model,
+            getAlias(targetModel, options),
+            associationType,
+            targetModel,
+            foreignKey,
+            referenceKey,
+        );
+    };
+
+export const belongsTo = createAssociation('belongsTo');
+export const hasOne = createAssociation('hasOne');
+export const hasMany = createAssociation('hasMany');
+
+export const belongsToMany = ({ model, args, sqlite }) => {
     const [target, options = {}] = args;
-    const targetModel = sqlite.models[target];
 
-    const joinTable =
-        options.through || `${model.modelName}_${targetModel.modelName}`;
+    if (!options.through) {
+        throw new Error(
+            `belongsToMany("${target}") requires a "through" model`,
+        );
+    }
 
-    const sourceKey = Object.entries(model.attributes).find(
-        ([, attribute]) => attribute.primaryKey === true
-    );
+    const throughModel = getTargetModel(sqlite, options.through);
+    const targetModel = getTargetModel(sqlite, target);
 
-    const targetKey = Object.entries(targetModel.attributes).find(
-        ([, attribute]) => attribute.primaryKey === true
-    );
+    const sourceForeignKey =
+        options.foreignKey || `${model.modelName.toLowerCase()}Id`;
 
-    const [sourceKeyName, sourceKeyConfig] = sourceKey || [
-        `${model.modelName.toLowerCase()}Id`,
-        { type: sqlite.datatypes.INTEGER },
-    ];
-    const [targetKeyName, targetKeyConfig] = targetKey || [
-        `${targetModel.modelName.toLowerCase()}Id`,
-        { type: sqlite.datatypes.INTEGER },
-    ];
+    const targetForeignKey =
+        options.otherKey || `${targetModel.modelName.toLowerCase()}Id`;
 
-    model.associations = model.associations || {};
-    model.associations.belongsToMany = model.associations.belongsToMany || [];
-
-    targetModel.associations = targetModel.associations || {};
-    targetModel.associations.belongsToMany =
-        targetModel.associations.belongsToMany || [];
-
-    model.associations.belongsToMany.push({
-        target: targetModel.modelName,
-        through: joinTable,
-        sourceKey: sourceKeyName,
-        foreignKey: targetKeyName,
+    // Source -> Through
+    hasMany({
+        model,
+        sqlite,
+        args: [
+            throughModel,
+            {
+                as: options.throughAs || throughModel.modelName.toLowerCase(),
+                foreignKey: sourceForeignKey,
+            },
+        ],
     });
 
-    targetModel.associations.belongsToMany.push({
-        target: model.modelName,
-        through: joinTable,
-        sourceKey: targetKeyName,
-        foreignKey: sourceKeyName,
+    // Target -> Through
+    hasMany({
+        model: targetModel,
+        sqlite,
+        args: [
+            throughModel,
+            {
+                as:
+                    options.inverseThroughAs ||
+                    throughModel.modelName.toLowerCase(),
+                foreignKey: targetForeignKey,
+            },
+        ],
     });
 
-    if (sqlite.models[joinTable]) return;
-
-    sqlite.define(joinTable, {
-        [sourceKeyName]: sourceKeyConfig,
-        [targetKeyName]: targetKeyConfig,
-        ...options.attributes,
+    // Through -> Source
+    belongsTo({
+        model: throughModel,
+        sqlite,
+        args: [
+            model,
+            {
+                foreignKey: sourceForeignKey,
+            },
+        ],
     });
 
-    sqlite.models[joinTable].associations.belongsTo =
-        sqlite.models[joinTable].associations.belongsTo || [];
-
-    const [sourceReferenceKey] = sourceKey ?? ['id'];
-    sqlite.models[joinTable].associations.belongsTo.push({
-        target: model.modelName,
-        foreignKey: sourceKeyName,
-        referenceKey: sourceReferenceKey,
-        onDelete: options.onDelete || 'SET NULL',
-        onUpdate: 'CASCADE',
+    // Through -> Target
+    belongsTo({
+        model: throughModel,
+        sqlite,
+        args: [
+            targetModel,
+            {
+                foreignKey: targetForeignKey,
+            },
+        ],
     });
 
-    const [targetReferenceKey] = targetKey ?? ['id'];
-    sqlite.models[joinTable].associations.belongsTo.push({
-        target: targetModel.modelName,
-        foreignKey: targetKeyName,
-        referenceKey: targetReferenceKey,
-        onDelete: options.onDelete || 'SET NULL',
-        onUpdate: 'CASCADE',
-    });
+    // // Source -> Target (virtual association)
+    // registerAssociation(
+    //     model,
+    //     getAlias(targetModel, options),
+    //     'belongsToMany',
+    //     targetModel,
+    //     sourceForeignKey,
+    //     getPrimaryKey(targetModel),
+    // );
+
+    // // Target -> Source (inverse virtual association)
+    // registerAssociation(
+    //     targetModel,
+    //     options.inverseAs || model.modelName.toLowerCase(),
+    //     'belongsToMany',
+    //     model,
+    //     targetForeignKey,
+    //     getPrimaryKey(model),
+    // );
 };
 
-const hasOne = params => {
-    const { model, args, sqlite } = params;
-    const [target, options = {}] = args;
-    const targetModel = sqlite.models[target];
-
-    const foreignKey = getForeignKeyName(targetModel, options, sqlite);
-    const [referenceKey] = Object.entries(targetModel.attributes).find(
-        ([, attribute]) => attribute.primaryKey === true
-    ) || ['id'];
-
-    model.associations = model.associations || {};
-    model.associations.hasOne = model.associations.hasOne || [];
-
-    model.associations.hasOne.push({
-        target: targetModel.modelName,
-        foreignKey: foreignKey.name,
-        referenceKey,
-        onDelete: options.onDelete || 'SET NULL',
-        onUpdate: 'CASCADE',
-    });
-};
-
-const hasMany = params => {
-    const { model, args, sqlite } = params;
-    const [target, options = {}] = args;
-    const targetModel = sqlite.models[target];
-
-    const foreignKey = getForeignKeyName(targetModel, options, sqlite);
-    const [referenceKey] = Object.entries(targetModel.attributes).find(
-        ([, attribute]) => attribute.primaryKey === true
-    ) || ['id'];
-
-    model.associations = model.associations || {};
-    model.associations.hasMany = model.associations.hasMany || [];
-
-    model.associations.hasMany.push({
-        target: targetModel.modelName,
-        foreignKey: foreignKey.name,
-        referenceKey,
-        onDelete: options.onDelete || 'SET NULL',
-        onUpdate: 'CASCADE',
-    });
-};
-
-export default { belongsTo, belongsToMany, hasOne, hasMany };
+export default { belongsTo, hasOne, hasMany, belongsToMany };

@@ -1,278 +1,152 @@
 import * as SQLite from 'expo-sqlite';
+
 import { datatypes } from './datatypes';
-import methods from './methods';
 import { Op } from './operations';
-import createInterface from './queryInterface';
+
 import logger from './logger/logger';
 
-const sqlite = {
-    models: {},
-    instance: null,
-    datatypes: Object.freeze(datatypes),
-    Op: Object.freeze(Op),
-    connect: async function (name) {
+import { query, run, exec } from './database-client';
+
+import { defineModel } from './model-registry';
+import { fn } from './sql-functions';
+import { runTasks } from './task-runner';
+
+export class SQLiteORM {
+    models = {};
+    instance = null;
+    #inTransaction = false;
+
+    datatypes = Object.freeze(datatypes);
+    Op = Object.freeze(Op);
+
+    async connect(name) {
         this.instance = await SQLite.openDatabaseAsync(name);
+
+        // Must run outside any transaction: foreign_keys is a no-op inside one.
+        await this.instance.execAsync(
+            'PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;',
+        );
+
         logger.active = false;
 
         this.define('Migrations', {
-            name: {
-                type: this.datatypes.STRING,
-            },
-        });
-        this.define('Seeders', {
-            name: {
-                type: this.datatypes.STRING,
-            },
+            name: { type: this.datatypes.STRING },
         });
 
-        await this.models.Migrations.init({
-            model: this.models.Migrations,
-            sqlite: this,
+        this.define('Seeders', {
+            name: { type: this.datatypes.STRING },
         });
-        await this.models.Seeders.init({
-            model: this.models.Seeders,
-            sqlite: this,
-        });
+
+        await Promise.all([
+            this.models.Migrations.init({
+                model: this.models.Migrations,
+                sqlite: this,
+            }),
+            this.models.Seeders.init({
+                model: this.models.Seeders,
+                sqlite: this,
+            }),
+        ]);
 
         logger.active = true;
-    },
-    fn: function (funcName, ...args) {
-        const supportedFunctions = {
-            NOW: {
-                sql: 'DATETIME',
-                args: ["'now'"],
-            },
-            COUNT: 'COUNT',
-            SUM: 'SUM',
-            AVG: 'AVG',
-            MAX: 'MAX',
-            MIN: 'MIN',
-            UPPER: 'UPPER',
-            LOWER: 'LOWER',
-            LENGTH: 'LENGTH',
-            DATE: 'DATE',
-            TIME: 'TIME',
-            STRFTIME: 'STRFTIME',
-        };
+    }
 
-        const upperName = funcName.toUpperCase();
-        const funcConfig = supportedFunctions[upperName];
+    define(name, attributes, options) {
+        return defineModel(this, name, attributes, options);
+    }
 
-        if (!funcConfig) {
-            throw new Error(`Unsupported SQL function: ${funcName}`);
-        }
+    fn(...args) {
+        return fn(...args);
+    }
 
-        // Handle functions with predefined arguments (like NOW)
-        if (typeof funcConfig === 'object') {
-            const combinedArgs = [...funcConfig.args, ...args];
-            return `${funcConfig.sql}(${combinedArgs.join(', ')})`;
-        }
+    query(sql, params) {
+        return query(this.instance, sql, params);
+    }
 
-        // Handle normal functions
-        if (args.length === 0) {
-            return `${funcConfig}()`;
-        }
+    run(sql, params) {
+        return run(this.instance, sql, params);
+    }
 
-        return `${funcConfig}(${args.join(', ')})`;
-    },
-    define: function (model, attributes, options = {}) {
-        if (sqlite.models[model]) return sqlite.models[model];
+    exec(sql) {
+        return exec(this.instance, sql);
+    }
 
-        sqlite.models[model] = {
-            attributes: attributes,
-            modelName: model,
-            associations: {},
-            timestamps: options?.timestamps ?? true,
-            localtime: options?.localtime ?? false,
-            paranoid: options?.paranoid ?? false,
-        };
+    /**
+     * Runs callback inside a transaction on the main connection, so every
+     * sqlite.instance.* call made by models / queryInterface is part of it.
+     * Re-entrant: nested calls join the outer transaction instead of
+     * trying to BEGIN again.
+     */
+    async transaction(callback) {
+        if (!this.instance) throw new Error('Database is not connected');
+        if (this.#inTransaction) return callback();
 
-        methods.addMethods(sqlite.models[model], this);
-        logger.log('defined', model);
-
-        return sqlite.models[model];
-    },
-    sync: function () {
-        return this.instance?.withExclusiveTransactionAsync(async () => {
-            await this.instance.execAsync(
-                `PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;`,
-            );
-
-            await Promise.all(
-                Object.values(this.models).map(model =>
-                    model.init({ model, sqlite: this }),
-                ),
-            );
-        });
-    },
-    transaction: function (func) {
-        return this.instance?.withExclusiveTransactionAsync(func);
-    },
-    query: function (sql, params = []) {
-        return this.instance?.getAllAsync(sql, params);
-    },
-    exec: function (sql) {
-        return this.instance?.execAsync(sql);
-    },
-    run: function (sql, params = []) {
-        return this.instance?.runAsync(sql, params);
-    },
-    migrate: function (migrations) {
-        return this.instance?.withExclusiveTransactionAsync(async () => {
-            if (!migrations) return;
-
-            const queryInterface = createInterface(this);
-            const orderedMigrations = migrations.sort((a, b) =>
-                a.name.localeCompare(b.name),
-            );
-
+        let result;
+        await this.instance.withTransactionAsync(async () => {
+            this.#inTransaction = true;
             try {
-                logger.log('Running up migrations...');
-                for (const migration of orderedMigrations) {
-                    logger.active = false;
-
-                    const exists = await this.models.Migrations.findAll({
-                        where: { name: migration.name },
-                    });
-
-                    if (exists.length !== 0) continue;
-
-                    await migration.up(queryInterface, this);
-                    await this.models.Migrations.create({
-                        name: migration.name,
-                    });
-
-                    logger.active = true;
-                    logger.log(migration.name);
-                }
-                logger.active = true;
-                logger.log('Migration successfull!');
-            } catch (error) {
-                logger.active = true;
-                logger.log('Error running migrations');
-                throw error;
+                result = await callback();
+            } finally {
+                this.#inTransaction = false;
             }
         });
-    },
-    migrateUndo: function (migrations) {
-        return this.instance?.withExclusiveTransactionAsync(async () => {
-            if (!migrations) return;
+        return result;
+    }
 
-            const queryInterface = createInterface(this);
-            const orderedMigrations = migrations.sort((a, b) =>
-                b.name.localeCompare(a.name),
-            );
-
-            try {
-                logger.log('Running down migrations...');
-                for (const migration of orderedMigrations) {
-                    logger.active = false;
-
-                    const exists = await this.models.Migrations.findAll({
-                        where: { name: migration.name },
-                    });
-
-                    if (exists.length === 0) continue;
-
-                    await migration.down(queryInterface, this);
-                    await this.models.Migrations.destroy({
-                        where: {
-                            name: migration.name,
-                        },
-                    });
-
-                    logger.active = true;
-                    logger.log(migration.name);
-                }
-                logger.active = true;
-                logger.log('Migration successfull!');
-            } catch (error) {
-                logger.active = true;
-                logger.log('Error running migrations');
-                throw error;
+    async sync() {
+        return this.transaction(async () => {
+            // sequential: there is only one connection, so Promise.all gains nothing
+            for (const model of Object.values(this.models)) {
+                await model.init({ model, sqlite: this });
             }
         });
-    },
-    seed: function (seeders) {
-        return this.instance?.withExclusiveTransactionAsync(async () => {
-            if (!seeders) return;
+    }
 
-            const queryInterface = createInterface(this);
-            const orderedSeeders = seeders.sort((a, b) =>
-                a.name.localeCompare(b.name),
-            );
+    migrate(tasks) {
+        return this.#runRegistryTasks(
+            tasks,
+            this.models.Migrations,
+            'up',
+            'Migration successful!',
+        );
+    }
 
-            try {
-                logger.log('Running up seeders...');
-                for (const seeder of orderedSeeders) {
-                    logger.active = false;
+    migrateUndo(tasks) {
+        return this.#runRegistryTasks(
+            tasks,
+            this.models.Migrations,
+            'down',
+            'Migration successful!',
+        );
+    }
 
-                    const exists = await this.models.Seeders.findAll({
-                        where: { name: seeder.name },
-                    });
+    seed(tasks) {
+        return this.#runRegistryTasks(
+            tasks,
+            this.models.Seeders,
+            'up',
+            'Seeding successful!',
+        );
+    }
 
-                    if (exists.length !== 0) continue;
+    seedUndo(tasks) {
+        return this.#runRegistryTasks(
+            tasks,
+            this.models.Seeders,
+            'down',
+            'Seeding successful!',
+        );
+    }
 
-                    await seeder.up(queryInterface, this);
-                    await this.models.Seeders.create({
-                        name: seeder.name,
-                    });
-
-                    logger.active = true;
-                    logger.log(seeder.name);
-                }
-                logger.active = true;
-                logger.log('Seeding successfull!');
-            } catch (error) {
-                logger.active = true;
-                logger.log('Error running seeders');
-                throw error;
-            }
+    #runRegistryTasks(tasks, registry, direction, successMessage) {
+        return runTasks({
+            sqlite: this,
+            tasks,
+            registry,
+            direction,
+            successMessage,
         });
-    },
-    seedUndo: function (seeders) {
-        return this.instance?.withExclusiveTransactionAsync(async () => {
-            if (!seeders) return;
+    }
+}
 
-            const queryInterface = createInterface(this);
-            const orderedSeeders = seeders.sort((a, b) =>
-                b.name.localeCompare(a.name),
-            );
-
-            try {
-                logger.log('Running down seeders...');
-                for (const seeder of orderedSeeders) {
-                    logger.active = false;
-
-                    const exists = await this.models.Seeders.findAll({
-                        where: { name: seeder.name },
-                    });
-
-                    if (exists.length === 0) continue;
-
-                    await seeder.down(queryInterface, this);
-                    await this.models.Seeders.destroy({
-                        where: {
-                            name: seeder.name,
-                        },
-                    });
-
-                    logger.active = true;
-                    logger.log(seeder.name);
-                }
-                logger.active = true;
-                logger.log('Seeding successfull!');
-            } catch (error) {
-                logger.active = true;
-                logger.log('Error running seeders');
-                throw error;
-            }
-        });
-    },
-};
-
-const createSqlite = () => {
-    return { ...sqlite };
-};
-
-export default createSqlite;
+export default () => new SQLiteORM();
