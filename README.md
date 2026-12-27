@@ -23,10 +23,11 @@ A small, Sequelize-inspired ORM for React Native / Expo, built on `expo-sqlite`.
 6. [Includes (eager loading)](#includes-eager-loading)
 7. [Transactions and raw SQL](#transactions-and-raw-sql)
 8. [Migrations and seeders](#migrations-and-seeders)
-9. [React integration](#react-integration)
-10. [Security model](#security-model)
-11. [Known limitations](#known-limitations)
-12. [Troubleshooting](#troubleshooting)
+9. [CLI](#cli)
+10. [React integration](#react-integration)
+11. [Security model](#security-model)
+12. [Known limitations](#known-limitations)
+13. [Troubleshooting](#troubleshooting)
 
 ---
 
@@ -529,6 +530,59 @@ export const connectToDb = () =>
 ```
 
 `connectToDb` is idempotent (StrictMode and remounts share one connection) and rejects on failure so `DbProvider` can surface the error. Never run `migrateUndo` on every launch: it drops your data.
+
+---
+
+# CLI
+
+The package ships three generators. Run them from your **project root**, because all paths resolve against the current working directory. They need Node 20.19+ or 22.12+.
+
+| Command                                 | Creates                 | Default folder |
+| --------------------------------------- | ----------------------- | -------------- |
+| `npx sqlite-model <ModelName>`          | `<ModelName>.js`        | `models/`      |
+| `npx sqlite-migration <migration-name>` | `<timestamp>-<name>.js` | `migrations/`  |
+| `npx sqlite-seeder <seeder-name>`       | `<timestamp>-<name>.js` | `seeders/`     |
+
+```bash
+npx sqlite-model Users
+npx sqlite-migration create-users
+npx sqlite-seeder add-users
+```
+
+Missing folders are created, and an existing file is never overwritten. The timestamp is UTC (`YYYYMMDDHHmmss`).
+
+## `sqlite.conf`
+
+To change the output folders, add `config/sqlite.conf` to your project root. The content is JSON:
+
+```json
+{
+    "paths": {
+        "models": "src/db/models",
+        "migrations": "src/db/migrations",
+        "seeders": "src/db/seeders"
+    }
+}
+```
+
+Every key is optional; omitted ones use the defaults above.
+
+## Using the generated files
+
+The generators only create files; you wire them in yourself.
+
+- **Migrations and seeders** are default exports. Import each one and add it to the array you pass to `sqlite.migrate()` / `sqlite.seed()`.
+- **Models** export a factory. Call it, then run `associate()` once all related models are defined:
+
+```javascript
+import defineUsers from './models/Users';
+
+const Users = defineUsers(sqlite, sqlite.datatypes, sqlite.models);
+Users.associate();
+```
+
+- **Edit the templates before use.** A new model has `id` (UUID) and `name` (unique) columns. A new migration always calls `createTable` with `id`, `createdAt` and `updatedAt`, so add your other columns (including `name`), or replace the body for changes such as adding a column.
+- The migration's table name comes from its name: a leading `create-`, `add-` or `remove-` is dropped and the rest is capitalized (`create-order-items` → `OrderItems`). Make it match your model name.
 
 ---
 
