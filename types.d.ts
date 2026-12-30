@@ -57,7 +57,9 @@ export interface AttributeDefinition {
 }
 export type Attributes = Record<string, AttributeDefinition>;
 
-export interface ModelOptions {
+export interface ModelOptions<Row = any, Insert = any> {
+    /** One callback per hook; use `addHook` to register more. */
+    hooks?: DefineHooks<Row, Insert>;
     /** Adds `createdAt` / `updatedAt`. Default: true. */
     timestamps?: boolean;
     /** Timestamps use local time instead of UTC. Default: false. */
@@ -222,6 +224,61 @@ export interface CountOptions<Row = any> {
     groupBy?: ColumnName<Row>[];
 }
 
+/* ───────────────────────── Hooks ───────────────────────── */
+
+/**
+ * Extra values your hooks read from the options of `create`, `update` and
+ * `destroy`. Augment it to type them:
+ *
+ * declare module 'react-native-sqlite' {
+ *     interface HookContext { userId?: number }
+ * }
+ */
+export interface HookContext {}
+
+export type CreateOptions = HookContext;
+
+export interface UpdateOptions<Row = any> extends HookContext {
+    where: WhereOptions<Row>;
+}
+
+export interface DestroyOptions<Row = any> extends HookContext {
+    where?: WhereOptions<Row>;
+}
+
+export type UpdateData<Row = any> = { [K in keyof Row]?: InputValue<Row[K]> };
+
+type HookResult = void | Promise<unknown>;
+
+/**
+ * Callback signature of each hook. Hooks run in registration order, are
+ * awaited, and share the operation's transaction: throwing rolls it back.
+ * `bulkCreate` and `upsert` do not run hooks.
+ */
+export interface ModelHooks<Row = any, Insert = Partial<Row>> {
+    /** Changes made to `data` are inserted. */
+    beforeCreate(data: Insert, options: CreateOptions): HookResult;
+    afterCreate(row: Row, options: CreateOptions): HookResult;
+    /** Changes made to `data` are written. */
+    beforeUpdate(
+        data: UpdateData<Row>,
+        options: UpdateOptions<Row>,
+    ): HookResult;
+    /** Runs once for each updated row. */
+    afterUpdate(row: Row, options: UpdateOptions<Row>): HookResult;
+    /** Receives only the `destroy` options. */
+    beforeDestroy(options: DestroyOptions<Row>): HookResult;
+    /** Runs once for each deleted (or soft-deleted) row. */
+    afterDestroy(row: Row, options: DestroyOptions<Row>): HookResult;
+}
+
+export type HookName = keyof ModelHooks;
+
+/** The `hooks` option of `define`. */
+export type DefineHooks<Row = any, Insert = Partial<Row>> = Partial<
+    ModelHooks<Row, Insert>
+>;
+
 /* ───────────────────────── Associations ───────────────────────── */
 
 export interface AssociationOptions {
@@ -256,12 +313,13 @@ export interface Model<Row = any, Insert = Partial<Row>> {
     readonly timestamps: boolean;
     readonly localtime: boolean;
     readonly paranoid: boolean;
+    readonly hooks: Partial<Record<HookName, Function[]>>;
 
     /** Creates the table if it does not exist. */
     init(...args: unknown[]): Promise<void>;
     drop(): Promise<void>;
 
-    create(data: Insert): Promise<Row | null>;
+    create(data: Insert, options?: CreateOptions): Promise<Row | null>;
     bulkCreate(data: Insert[]): Promise<void>;
 
     /** Pass `R` to describe custom or joined result columns. */
@@ -278,11 +336,41 @@ export interface Model<Row = any, Insert = Partial<Row>> {
 
     /** Resolves to the first updated row. */
     update(
-        data: { [K in keyof Row]?: InputValue<Row[K]> },
-        options: { where: WhereOptions<Row> },
+        data: UpdateData<Row>,
+        options: UpdateOptions<Row>,
     ): Promise<Row | null>;
     upsert(data: Insert): Promise<void>;
-    destroy(options: { where?: WhereOptions<Row> }): Promise<void>;
+    /** Resolves to the number of deleted (or soft-deleted) rows. */
+    destroy(options: DestroyOptions<Row>): Promise<number>;
+
+    /* Hook registration resolves to the model. */
+    addHook<N extends HookName>(
+        hookName: N,
+        callback: ModelHooks<Row, Insert>[N],
+    ): Promise<this>;
+    /** Without `callback`, removes every callback of that hook. */
+    removeHook<N extends HookName>(
+        hookName: N,
+        callback?: ModelHooks<Row, Insert>[N],
+    ): Promise<this>;
+    beforeCreate(
+        callback: ModelHooks<Row, Insert>['beforeCreate'],
+    ): Promise<this>;
+    afterCreate(
+        callback: ModelHooks<Row, Insert>['afterCreate'],
+    ): Promise<this>;
+    beforeUpdate(
+        callback: ModelHooks<Row, Insert>['beforeUpdate'],
+    ): Promise<this>;
+    afterUpdate(
+        callback: ModelHooks<Row, Insert>['afterUpdate'],
+    ): Promise<this>;
+    beforeDestroy(
+        callback: ModelHooks<Row, Insert>['beforeDestroy'],
+    ): Promise<this>;
+    afterDestroy(
+        callback: ModelHooks<Row, Insert>['afterDestroy'],
+    ): Promise<this>;
 
     /* Foreign key columns are not added for you: declare them in `define`. */
     belongsTo(
@@ -378,11 +466,27 @@ export interface Sqlite {
     readonly Op: Operators;
 
     connect(name: string): Promise<void>;
-    define<const A extends Attributes, const O extends ModelOptions = {}>(
+    define<
+        const A extends Attributes,
+        // inferred one by one so that hook parameters can be typed from them
+        const Timestamps extends boolean = true,
+        const Paranoid extends boolean = false,
+    >(
         modelName: string,
         attributes: A,
-        options?: O,
-    ): Model<InferRow<A, O>, InferInsert<A, O>>;
+        options?: {
+            timestamps?: Timestamps;
+            localtime?: boolean;
+            paranoid?: Paranoid;
+            hooks?: DefineHooks<
+                InferRow<A, { timestamps: Timestamps; paranoid: Paranoid }>,
+                InferInsert<A, { timestamps: Timestamps; paranoid: Paranoid }>
+            >;
+        },
+    ): Model<
+        InferRow<A, { timestamps: Timestamps; paranoid: Paranoid }>,
+        InferInsert<A, { timestamps: Timestamps; paranoid: Paranoid }>
+    >;
     fn(
         funcName: SqlFunction | Lowercase<SqlFunction>,
         ...args: Array<string | number>
