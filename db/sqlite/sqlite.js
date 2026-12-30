@@ -15,6 +15,7 @@ export class SQLiteORM {
     models = {};
     instance = null;
     #inTransaction = false;
+    #queue = Promise.resolve();
 
     datatypes = Object.freeze(datatypes);
     Op = Object.freeze(Op);
@@ -79,18 +80,23 @@ export class SQLiteORM {
      */
     async transaction(callback) {
         if (!this.instance) throw new Error('Database is not connected');
-        if (this.#inTransaction) return callback();
+        if (this.#inTransaction) return callback(); // nested call (e.g. from a hook)
 
-        let result;
-        await this.instance.withTransactionAsync(async () => {
-            this.#inTransaction = true;
-            try {
-                result = await callback();
-            } finally {
-                this.#inTransaction = false;
-            }
+        const run = this.#queue.then(async () => {
+            let result;
+            await this.instance.withTransactionAsync(async () => {
+                this.#inTransaction = true;
+                try {
+                    result = await callback();
+                } finally {
+                    this.#inTransaction = false;
+                }
+            });
+            return result;
         });
-        return result;
+
+        this.#queue = run.catch(() => {}); // a failure mustn't block later calls
+        return run;
     }
 
     async sync() {
