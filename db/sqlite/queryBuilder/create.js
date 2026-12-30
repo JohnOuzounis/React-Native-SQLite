@@ -65,22 +65,13 @@ const createConstraints = model => {
     return constraints;
 };
 
-const createAssociationConstraints = model => {
-    const constraints = [];
-
-    const { associations } = model;
-    if (!associations || !associations.belongsTo) return constraints;
-
-    // associations.belongsTo.forEach(element => {
-    //     const { foreignKey, target, referenceKey, onDelete, onUpdate } =
-    //         element;
-
-    //     const constraint = `FOREIGN KEY (${foreignKey}) REFERENCES ${target}(${referenceKey}) ON DELETE ${onDelete} ON UPDATE ${onUpdate}`;
-    //     constraints.push(constraint);
-    // });
-
-    return constraints;
-};
+const createAssociationConstraints = model =>
+    Object.values(model.associations || {})
+        .filter(a => a.associationType === 'belongsTo')
+        .map(
+            a =>
+                `FOREIGN KEY (${a.foreignKey}) REFERENCES ${a.target.modelName}(${a.referenceKey}) ON DELETE ${a.onDelete} ON UPDATE CASCADE`,
+        );
 
 const generateCreate = (model, sqlite) => {
     const columns = createColumns(model, sqlite);

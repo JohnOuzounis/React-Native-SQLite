@@ -2,6 +2,7 @@ import logger from '../logger/logger';
 import builder from '../queryBuilder';
 import { hydrateResults } from '../utils/result-utils';
 import { getPrimaryKey } from '../utils/model-utils';
+import { attachHelpers } from './helpers';
 
 const findAll = async params => {
     const { model, args, sqlite } = params;
@@ -10,7 +11,9 @@ const findAll = async params => {
     logger.log(sql, binds);
 
     const rows = await sqlite.instance.getAllAsync(sql, binds);
-    return hydrateResults(rows, plan);
+    const results = rows.map(row => attachHelpers(model, row));
+
+    return hydrateResults(results, plan);
 };
 
 const findByPk = async params => {
@@ -25,7 +28,9 @@ const findByPk = async params => {
     logger.log(sql, binds);
 
     const rows = await sqlite.instance.getAllAsync(sql, binds);
-    return hydrateResults(rows, plan)[0] || null;
+    const result = hydrateResults(rows, plan)[0] || null;
+
+    return attachHelpers(model, result);
 };
 
 const findOne = async params => {
@@ -42,7 +47,9 @@ const findOne = async params => {
     logger.log(sql, binds);
 
     const rows = await sqlite.instance.getAllAsync(sql, binds);
-    return hydrateResults(rows, plan)[0] || null;
+    const result = hydrateResults(rows, plan)[0] || null;
+
+    return attachHelpers(model, result);
 };
 
 const findAndCountAll = async params => {

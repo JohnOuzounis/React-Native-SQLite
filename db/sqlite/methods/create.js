@@ -30,7 +30,7 @@ async function create(params) {
             await runHooks(model, 'afterCreate', instance, options);
         }
 
-        return instance;
+        return attachHelpers(model, instance);
     });
 }
 
