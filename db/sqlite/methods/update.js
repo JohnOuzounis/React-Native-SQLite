@@ -1,23 +1,40 @@
 import logger from '../logger/logger';
 import builder from '../queryBuilder';
+import { runHooks } from '../task-runner';
 
 const update = async params => {
     const { model, args, sqlite } = params;
     const [data = {}, options = {}] = args;
 
-    // RETURNING gives back the rows that were actually updated
-    // (the paranoid filter is already part of the UPDATE's WHERE).
-    const { sql, params: binds } = builder.update(model, data, options, sqlite);
-    const query = `${sql.replace(/;\s*$/, '')} RETURNING *;`;
-    logger.log(query, binds);
+    return sqlite.transaction(async () => {
+        await runHooks(model, 'beforeUpdate', data, options);
 
-    const result = await sqlite.instance.getAllAsync(query, binds);
-    return result[0] || null;
+        const { sql, params: binds } = builder.update(
+            model,
+            data,
+            options,
+            sqlite,
+        );
+        const query = `${sql.replace(/;\s*$/, '')} RETURNING *;`;
+
+        logger.log(query, binds);
+
+        const result = await sqlite.instance.getAllAsync(query, binds);
+
+        const instances = result ?? [];
+
+        for (const instance of instances) {
+            await runHooks(model, 'afterUpdate', instance, options);
+        }
+
+        return instances[0] || null;
+    });
 };
 
 const upsert = async params => {
     const { model, args, sqlite } = params;
     const [data = {}, options = {}] = args;
+
     const { sql, params: binds } = builder.upsert(model, data, options, sqlite);
     logger.log(sql, binds);
 

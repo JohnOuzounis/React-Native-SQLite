@@ -68,3 +68,11 @@ export const runTasks = async ({
         }
     });
 };
+
+export async function runHooks(model, hookName, instance, options = {}) {
+    const hooks = model.hooks?.[hookName] ?? [];
+
+    for (const hook of hooks) {
+        await hook(instance, options);
+    }
+}

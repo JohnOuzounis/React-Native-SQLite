@@ -21,11 +21,6 @@ utils/models.js
 
 
 android
-app
-migrations
-seeders
-models
-components
 
 # macOS
 .DS_Store

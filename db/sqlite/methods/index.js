@@ -5,6 +5,7 @@ const methodsObjs = [
     require('./basic').default,
     require('./update').default,
     require('./associations').default,
+    require('./hooks').default,
 ];
 
 export default {

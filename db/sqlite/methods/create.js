@@ -1,6 +1,7 @@
 import logger from '../logger/logger';
 import builder from '../queryBuilder/index';
 import { runStatements } from '../database-client';
+import { runHooks } from '../task-runner';
 
 async function init(params) {
     const { model, sqlite } = params;
@@ -12,15 +13,25 @@ async function init(params) {
 
 async function create(params) {
     const { model, args, sqlite } = params;
-    const [data = {}] = args;
+    const [data = {}, options = {}] = args;
 
-    // RETURNING makes insert + read a single atomic statement
-    const { sql, params: binds } = builder.insert(model, data, sqlite);
-    const query = `${sql.replace(/;\s*$/, '')} RETURNING *;`;
-    logger.log(query, binds);
+    return sqlite.transaction(async () => {
+        await runHooks(model, 'beforeCreate', data, options);
 
-    const result = await sqlite.instance.getAllAsync(query, binds);
-    return result[0] || null;
+        const { sql, params: binds } = builder.insert(model, data, sqlite);
+        const query = `${sql.replace(/;\s*$/, '')} RETURNING *;`;
+
+        logger.log(query, binds);
+
+        const result = await sqlite.instance.getAllAsync(query, binds);
+        const instance = result[0] || null;
+
+        if (instance) {
+            await runHooks(model, 'afterCreate', instance, options);
+        }
+
+        return instance;
+    });
 }
 
 async function bulkCreate(params) {
