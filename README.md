@@ -163,11 +163,50 @@ There is no `TEXT` datatype (`sqlite.datatypes.TEXT` is `undefined`); use `STRIN
 
 `destroy()` sets `deletedAt`. Soft-deleted rows are then **excluded from `findAll`, `findOne`, `findByPk`, `count`, `update` and from includes**. There is no `restore()` and no `force` option: to hard-delete or restore, use raw SQL (`sqlite.run`).
 
+### Model hooks
+
+Models support lifecycle hooks that execute automatically around CRUD operations. Hooks are registered directly on the model using shortcut methods.
+
+````javascript
+const User = sqlite.define('Users', {
+    name: { type: sqlite.datatypes.STRING, allowNull: false },
+});
+
+// Before a record is inserted
+User.beforeCreate(async (instance, options) => {
+    console.log('Before creating:', instance);
+});
+
+// After a record is inserted
+User.afterCreate(async (instance, options) => {
+    console.log('After creating:', instance);
+});
+
+// Before a record is updated
+User.beforeUpdate(async (data, options) => {
+    console.log('Before updating:', data);
+});
+
+// After a record is updated
+User.afterUpdate(async (instance, options) => {
+    console.log('After updating:', instance);
+});
+
+// Before a record is destroyed
+User.beforeDestroy(async (options) => {
+    console.log('Before destroying');
+});
+
+// After a record is destroyed
+User.afterDestroy(async (instance, options) => {
+    console.log('After destroying:', instance);
+});
+
 ## Synchronizing
 
 ```javascript
 await sqlite.sync();
-```
+````
 
 Runs `CREATE TABLE IF NOT EXISTS` for every defined model, inside one transaction. It is meant for prototypes and tests; **use [migrations](#migrations-and-seeders) for anything you ship**, because `sync()` cannot change an existing table and does not know about columns added later.
 
