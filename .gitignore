@@ -12,6 +12,14 @@ web-build/
 package-lock.json
 .env
 
+app/
+components/
+migrations/
+seeders/
+models/
+utils/models.js
+
+
 android
 app
 migrations
