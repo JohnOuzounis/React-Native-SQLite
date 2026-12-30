@@ -201,6 +201,7 @@ User.beforeDestroy(async (options) => {
 User.afterDestroy(async (instance, options) => {
     console.log('After destroying:', instance);
 });
+````
 
 ## Synchronizing
 
