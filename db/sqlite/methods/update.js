@@ -1,6 +1,7 @@
 import logger from '../logger/logger';
 import builder from '../queryBuilder';
 import { runHooks } from '../task-runner';
+import { attachHelpers } from './helpers';
 
 const update = async params => {
     const { model, args, sqlite } = params;
@@ -27,7 +28,7 @@ const update = async params => {
             await runHooks(model, 'afterUpdate', instance, options);
         }
 
-        return instances[0] || null;
+        return attachHelpers(model, instances[0] || null);
     });
 };
 

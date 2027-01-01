@@ -2,6 +2,7 @@ import logger from '../logger/logger';
 import builder from '../queryBuilder/index';
 import { runStatements } from '../database-client';
 import { runHooks } from '../task-runner';
+import { attachHelpers } from './helpers';
 
 async function init(params) {
     const { model, sqlite } = params;

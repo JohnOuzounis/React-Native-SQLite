@@ -2,7 +2,7 @@ import logger from '../logger/logger';
 import builder from '../queryBuilder';
 import { hydrateResults } from '../utils/result-utils';
 import { getPrimaryKey } from '../utils/model-utils';
-import { attachHelpers } from './helpers';
+import { attachDeep } from './helpers';
 
 const findAll = async params => {
     const { model, args, sqlite } = params;
@@ -11,9 +11,7 @@ const findAll = async params => {
     logger.log(sql, binds);
 
     const rows = await sqlite.instance.getAllAsync(sql, binds);
-    const results = rows.map(row => attachHelpers(model, row));
-
-    return hydrateResults(results, plan);
+    return attachDeep(model, hydrateResults(rows, plan), plan?.children);
 };
 
 const findByPk = async params => {
@@ -30,7 +28,7 @@ const findByPk = async params => {
     const rows = await sqlite.instance.getAllAsync(sql, binds);
     const result = hydrateResults(rows, plan)[0] || null;
 
-    return attachHelpers(model, result);
+    return attachDeep(model, result, plan?.children);
 };
 
 const findOne = async params => {
@@ -49,7 +47,7 @@ const findOne = async params => {
     const rows = await sqlite.instance.getAllAsync(sql, binds);
     const result = hydrateResults(rows, plan)[0] || null;
 
-    return attachHelpers(model, result);
+    return attachDeep(model, result, plan?.children);
 };
 
 const findAndCountAll = async params => {
