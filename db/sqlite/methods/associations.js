@@ -4,6 +4,7 @@ import {
     getForeignKeyName,
 } from '../utils/association-utils';
 import { getPrimaryKey } from '../utils/model-utils';
+import { addGetter, readKey } from './helpers';
 
 const registerAssociation = (
     sourceModel,
@@ -55,6 +56,22 @@ const createAssociation =
             foreignKey,
             referenceKey,
         );
+
+        const isBelongsTo = associationType === 'belongsTo';
+        const single = associationType !== 'hasMany';
+        // the column read on the source row, and the one matched on the target
+        const localKey = isBelongsTo ? foreignKey : referenceKey;
+        const remoteKey = isBelongsTo ? referenceKey : foreignKey;
+
+        addGetter(model, getAlias(targetModel, options), async (source, query = {}) => {
+            const id = await readKey(model, source, localKey);
+            if (id == null) return single ? null : [];
+
+            return targetModel[single ? 'findOne' : 'findAll']({
+                ...query,
+                where: { ...query.where, [remoteKey]: id },
+            });
+        });
     };
 
 export const belongsTo = createAssociation('belongsTo');
@@ -131,25 +148,25 @@ export const belongsToMany = ({ model, args, sqlite }) => {
         ],
     });
 
-    // // Source -> Target (virtual association)
-    // registerAssociation(
-    //     model,
-    //     getAlias(targetModel, options),
-    //     'belongsToMany',
-    //     targetModel,
-    //     sourceForeignKey,
-    //     getPrimaryKey(targetModel),
-    // );
+    // Source -> Target helper. Deliberately not registered as an association:
+    // that would change how `include` resolves and make some aliases collide.
+    addGetter(model, options.as || targetModel.modelName, async (source, query = {}) => {
+        const sourceId = await readKey(model, source, getPrimaryKey(model));
+        if (sourceId == null) return [];
 
-    // // Target -> Source (inverse virtual association)
-    // registerAssociation(
-    //     targetModel,
-    //     options.inverseAs || model.modelName.toLowerCase(),
-    //     'belongsToMany',
-    //     model,
-    //     targetForeignKey,
-    //     getPrimaryKey(model),
-    // );
+        const links = await throughModel.findAll({
+            where: { [sourceForeignKey]: sourceId },
+        });
+        const targetIds = links
+            .map(link => link[targetForeignKey])
+            .filter(id => id != null);
+        if (targetIds.length === 0) return [];
+
+        return targetModel.findAll({
+            ...query,
+            where: { ...query.where, [getPrimaryKey(targetModel)]: targetIds },
+        });
+    });
 };
 
 export default { belongsTo, hasOne, hasMany, belongsToMany };
